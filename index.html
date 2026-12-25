@@ -1,6 +1,7 @@
 <!doctype html><html><head><meta charset=utf8>
 <!-- ==================== SERVIDOR DO JOGO: endereço do seu servidor no Cloudflare ==================== -->
-<script>window.BR_SERVIDOR = 'https://bunny-royale-1-0.kevynacai520.workers.dev';</script>
+<script>window.BR_SERVIDOR = 'https://bunny-royale-1-0.kevynacai520.workers.dev';
+window.BR_PARTIDA = 'https://172-233-16-141.ip.linodeusercontent.com';   // servidor das partidas (São Paulo)</script>
 <!-- ==================== CONFIGURAÇÃO DO FIREBASE (EDITE AQUI) ====================
      Cole abaixo os dados do seu app web (Console Firebase > Configurações do projeto > Seus apps > SDK).
      Precisa ter o databaseURL (Realtime Database). Veja o LEIA-ME_FIREBASE.md para o passo a passo. -->
@@ -27,6 +28,7 @@ const SESS_KEY = 'br_sess';
 // ===== Bunny Royale · ligação com o servidor próprio (Cloudflare) =====
 // Mesma "tomada" que o jogo já usava com o Firebase: só muda quem está do outro lado.
 function brServidor(URLS) {
+  const SP = String(window.BR_PARTIDA || '').trim().replace(/\/+$/, ''), SPW = SP.replace(/^http/, 'ws');   // partidas em São Paulo (se configurado)
   const SESS_KEY = 'br_sess', WSU = String(URLS).trim().replace(/^http/, 'ws').replace(/\/+$/, '');
   const seg = (p) => String(p).split('/').filter(Boolean), clone = (v) => (v === null || v === undefined ? null : typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
   const obj = (v) => v !== null && typeof v === 'object', vz = (v) => v === null || v === undefined || (obj(v) && !Object.keys(v).length);
@@ -45,7 +47,7 @@ function brServidor(URLS) {
 
   class Fio {   // uma conexão: a do lobby (hub) ou a de uma partida
     constructor(mid) { this.mid = mid; this.subs = new Map(); this.od = new Map(); this.fila = []; this.espera = new Map(); this.ult = new Map(); this.pronto = false; this.tent = 0; this.vivo = true; this.abre(); }
-    url() { return this.mid ? `${WSU}/m/${encodeURIComponent(this.mid)}?t=${encodeURIComponent(tok)}&c=${cid}` : `${WSU}/hub`; }
+    url() { return this.mid ? `${SPW && /_sp$/.test(this.mid) ? SPW : WSU}/m/${encodeURIComponent(this.mid)}?t=${encodeURIComponent(tok)}&c=${cid}` : `${WSU}/hub`; }
     abre() {
       if (!this.vivo || !tok) return; clearTimeout(this.tR);
       let ws; try { ws = new WebSocket(this.url()); } catch (_) { return this.denovo(); }
@@ -53,7 +55,7 @@ function brServidor(URLS) {
       ws.onopen = () => { this.ult.clear(); const l = this.mid ? [] : [['oi', tok, cid]]; for (const q of this.subs.values()) l.push(['L', q.id, q.p, q.ord, q.n]); for (const [p, v] of this.od) l.push(['o', p, v]); if (l.length) ws.send(JSON.stringify(l)); };
       ws.onmessage = (e) => {
         if (this.ws !== ws) return; this.visto = performance.now();
-        if (e.data === 'pong') { window.__srvPing = { v: performance.now() - this.tP, t: performance.now() }; return; }
+        if (e.data === 'pong') { const v = performance.now() - this.tP; this.pg = [...(this.pg || []), v].slice(-3); if (this.mid || !partidas.size) window.__srvPing = { v: [...this.pg].sort((a, b) => a - b)[this.pg.length >> 1], t: performance.now() }; return; }
         for (const m of JSON.parse(e.data)) { try { this.recebe(m); } catch (err) { console.warn('[servidor]', err); } }
       };
       ws.onclose = () => { clearTimeout(t0); if (this.ws === ws) { this.ws = null; this.pronto = false; if (!this.mid) avisaLig(false); this.denovo(); } };
@@ -67,7 +69,7 @@ function brServidor(URLS) {
     }
     recebe(m) {
       const [o] = m;
-      if (o === 'oi') { desvio = m[1] - Date.now(); this.pronto = true; this.tent = 0; this.tP = 0; this.escoa(); this.quieto(); if (!this.mid) avisaLig(true); return; }
+      if (o === 'oi') { if (!this.mid) desvio = m[1] - Date.now();   /* um relógio só para todos: o do lobby */ this.pronto = true; this.tent = 0; this.tP = 0; this.escoa(); this.quieto(); if (!this.mid) avisaLig(true); return; }
       if (o === 'fora') { this.vivo = false; try { localStorage.removeItem(SESS_KEY); } catch (_) {} location.reload(); return; }
       if (o === 'k' || o === 'g') { const f = this.espera.get(m[1]); if (f) { this.espera.delete(m[1]); f(m[2], m[3]); } return; }
       if (o === 'i') { const q = this.subs.get(m[1]); if (q) this.muda(q, [], m[2], false); return; }
@@ -119,9 +121,12 @@ function brServidor(URLS) {
     ws.onmessage = (e) => { const c = JSON.parse(e.data)[0][1]; if (!c || c.erro) return erra((c && c.erro) || 'auth/network'); fim = true; clearTimeout(t); try { ws.close(1000); } catch (_) {}
       if (hub) { hub.fecha(); hub = null; } uid = c.uid; tok = c.tok; try { localStorage.setItem(SESS_KEY, JSON.stringify(c)); } catch (_) {} hub = new Fio(null); r({ uid, email: c.k + '@bunnyroyale.game' }); };
   });
+  // onde vai ser a partida: São Paulo se estiver respondendo (também serve para acordar o servidor), senão a do Cloudflare
+  let spT = -1e9, spP = null;
+  const partida = () => { if (!SP) return Promise.resolve(''); if (spP && performance.now() - spT < 60000) return spP; spT = performance.now(); spP = fetch(SP + '/', { cache: 'no-store', signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? '_sp' : ''), () => '').then((v) => { if (!v) spT = -1e9; return v; }); return spP; };
   const tiros = new Set();
   const api = {
-    configured: true, proprio: true, TS, now: agora,
+    configured: true, proprio: true, TS, now: agora, partida,
     user: () => { const s = sess(); return s && s.uid && s.tok ? { uid: s.uid, email: s.k + '@bunnyroyale.game' } : null; },
     signUp: (e, pw) => conta('criar', e, pw), signIn: (e, pw) => conta('entrar', e, pw),
     signOut: async () => { if (hub && tok) { hub.poe(['sair', tok]); hub.escoa(); } try { localStorage.removeItem(SESS_KEY); } catch (_) {} await new Promise((r) => setTimeout(r, 150)); },
@@ -7585,6 +7590,7 @@ let player = null;
 let loot = [];
 let tracers = [];
 let feed = [];
+const RND0 = Math.random;
 let matchTime = 0;
 let matchRunning = false;
 let matchOver = false;
@@ -10692,7 +10698,8 @@ function lootAssets(kind) {
     beamM: new THREE.MeshBasicMaterial({ color: LOOT_COLOR[kind], transparent: true, opacity: 0.35, depthWrite: false }),
   });
 }
-function spawnLoot(item, x, z, yRef) {
+function spawnLoot(...a) { const r0 = Math.random; Math.random = RND0; try { return spawnLoot_(...a); } finally { Math.random = r0; } }
+function spawnLoot_(item, x, z, yRef) {
   const y = yRef === undefined ? world.heightAt(x, z) : (world.floorAt ? world.floorAt(x, z, yRef + 0.3) : yRef);   // no andar/laje de quem soltou
   const group = new THREE.Group();
   const lm = lootAssets(item.kind);
@@ -10809,7 +10816,8 @@ const EXTRA_MAX = 50;      // vida extra (barra laranja): o excedente de cura vi
 const MUSH_USE_TIME = 3;   // segundos parado para usar (mesmo anel do kit médico)
 const MUSH_ICON = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="37" y="50" width="26" height="36" rx="10" fill="#f4efe2" stroke="#8a8068" stroke-width="4"/><path d="M8 54Q8 12 50 12T92 54Z" fill="#d6322b" stroke="#5a0f0c" stroke-width="4" stroke-linejoin="round"/><circle cx="32" cy="36" r="6" fill="#fff"/><circle cx="56" cy="27" r="5" fill="#fff"/><circle cx="72" cy="41" r="5" fill="#fff"/></svg>');
 let mushrooms = [], mushUse = null, _mushA = null, _kitSrc = null;
-function getMushAssets() {
+function getMushAssets(...a) { const r0 = Math.random; Math.random = RND0; try { return getMushAssets_(...a); } finally { Math.random = r0; } }
+function getMushAssets_() {
   if (_mushA) return _mushA;
   const f32 = (b) => new Float32Array(b64u8(b).buffer);
   const tex = new THREE.TextureLoader().load(MUSH_TEX); tex.colorSpace = THREE.SRGBColorSpace;
@@ -11948,7 +11956,8 @@ function buildCarObject(idx) {
 
 // ---------- poeira (partículas simples) ----------
 const carDust = { pool: [], tex: null, i: 0 };
-function carDustInit() {
+function carDustInit(...a) { const r0 = Math.random; Math.random = RND0; try { return carDustInit_(...a); } finally { Math.random = r0; } }
+function carDustInit_() {
   if (!carDust.tex) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
@@ -12273,7 +12282,8 @@ function setCarObs(c, on) {   // carro parado vira obstáculo (como uma pedra); 
   if (on) syncCarObs(c);
 }
 
-function makeCar(x, z, yaw, idx, bike) {
+function makeCar(...a) { const r0 = Math.random; Math.random = RND0; try { return makeCar_(...a); } finally { Math.random = r0; } }
+function makeCar_(x, z, yaw, idx, bike) {
   const o = bike ? buildBikeObject() : buildCarObject(idx || 0);
   const c = { root: o.root, wheels: o.wheels, mTail: o.mTail, mRev: o.mRev, sw: o.sw, driver: o.driver, seatM: o.seatM, who: [null, null, null, null], x, z, y: world.heightAt(x, z), yaw, v: 0, vl: 0, yr: 0, steer: 0, pitch: 0, roll: 0, spin: 0, occupied: false, kick: 0,
     obs: (bike ? BIKE.OFFS : CAR_OFFS).map(() => ({ x, z, r: bike ? BIKE.R : CAR_R })), bike: !!bike, bk: o.bk || null, lean: 0 };
@@ -15609,7 +15619,7 @@ function waitLeave() {
     }
     try { mouseFire = false; } catch (_) {}
     waitPh = null; waitUi(false);
-    planeRoute.t = 0; plane.group.visible = true; matchTime = 0;
+    { const T = Math.max(0, NET.voo() || 0); planeRoute.t = Math.min(T, planeRoute.dur); matchTime = T; } plane.group.visible = planeRoute.t < planeRoute.dur;
     yaw = Math.atan2(planeRoute.dir[0], planeRoute.dir[1]) + Math.PI; pitch = 0.18;
     pushFeed('O avião está decolando! Pressione ESPAÇO para pular.', '#ffe08a');
   });
@@ -16756,9 +16766,9 @@ function startMatch(name) {
   NET.seedBegin();
   buildWorld(world);
   try { if (!trainOn()) placeFixedZiplines(); } catch (err) { console.warn('tirolesas falharam', err); }   // nunca trava o DECOLAR
-  try { if (!csOn() && !trainOn()) buildLoot(world); } catch (err) { console.warn('loot falhou', err); }
+  try { if (!csOn() && !trainOn()) NET.sorteio(1, () => buildLoot(world)); } catch (err) { console.warn('loot falhou', err); }
   try { if ((!room || room.cars) && !gladOn() && !csOn() && !trainOn()) spawnCars(); } catch (err) { console.warn('carros falharam', err); }   // [MOD]
-  setupPlaneRoute();
+  NET.sorteio(2, setupPlaneRoute);
   NET.seedEnd();
   if (!(MODES[gameMode] || MODES.classico).zone) { zoneMesh.visible = false; zoneRing.visible = false; }
 
@@ -16966,6 +16976,7 @@ function update(dt) {
   // Avião: anda pela rota, bots pulam em seus pontos e o resto sai no fim
   if (waitPh) { try { waitTick(dt); } catch (err) { console.warn('ilha', err); waitPh = null; } }
   if (planeRoute && !waitPh && planeRoute.t < planeRoute.dur) planeRoute.t += dt;
+  NET.acerta(dt);
   if (planeRoute && !waitPh) {
     const pp = planePos();
     plane.group.position.set(pp.x, pp.y, pp.z);
@@ -23033,7 +23044,7 @@ ${tab === 'up' ? `<div class="brF"><label>CONFIRMAR SENHA</label><input id="auP2
     if (!quiet) openRooms();
   }
   async function enterRoom(rid) {
-    joining = true;
+    joining = true; if (N.fb.partida) N.fb.partida();   // já vai acordando o servidor da partida
     N.rid = rid;
     await N.fb.set('rooms/' + rid + '/members/' + N.me, { n: N.nick, av: N.av, t: N.fb.TS, pid: N.pid || null });
     if (roomCancel) roomCancel();
@@ -23126,11 +23137,12 @@ ${tab === 'up' ? `<div class="brF"><label>CONFIRMAR SENHA</label><input id="auP2
   async function startRoom(fill) {
     const rid = N.rid; if (!rid || N._starting) return; N._starting = true;
     try {
+      const onde = N.fb.partida ? await N.fb.partida() : '';
       const seed = (Math.random() * 1e9) | 0, startAt = now() + 2500;
       const res = await N.fb.tx('rooms/' + rid, (cur) => {
         if (!cur || cur.st !== 'w' || !cur.members) return undefined;
         const ids = Object.keys(cur.members);
-        cur.st = 'p'; cur.seed = seed; cur.startAt = startAt; cur.mid = rid + '_' + startAt; cur.cd = null;
+        cur.st = 'p'; cur.seed = seed; cur.startAt = startAt; cur.mid = rid + '_' + startAt + onde; cur.cd = null;
         cur.bots = fill ? Math.max(0, qMinOf(cur) - ids.length) : 0;
         cur.teams = assignTeams(cur, ids);
         cur.roster = {}; ids.forEach((u) => { cur.roster[u] = { n: cur.members[u].n, av: cur.members[u].av || '🐰' }; });
@@ -24155,7 +24167,7 @@ background:linear-gradient(110deg,#6a2be0,#9b5cff 50%,#c08bff);box-shadow:0 0 22
     if (!c || !s.me || c.w) return false;
     const T = c.t + rjEl();
     try { waitUi(false); } catch (_) {}
-    matchTime = T; planeRoute.t = Math.min(T, planeRoute.dur); plane.group.visible = planeRoute.t < planeRoute.dur;
+    m.voo0 = now() - T * 1000; matchTime = T; planeRoute.t = Math.min(T, planeRoute.dur); plane.group.visible = planeRoute.t < planeRoute.dur;
     if (m.bots) for (const [uid, b] of m.bots) { const v = (node.b || {})[uid]; if (v && b.alive) rjBot(b, v); }
     if (s.clk && s.clk.w) { player.state = 'plane'; player.ch.root.visible = false; yaw = Math.atan2(planeRoute.dir[0], planeRoute.dir[1]) + Math.PI; }   // caiu na ilha e o avião já saiu
     else {
@@ -24201,6 +24213,21 @@ background:linear-gradient(110deg,#6a2be0,#9b5cff 50%,#c08bff);box-shadow:0 0 22
     N._rnd = Math.random; Math.random = W.mulberry32((N.seed ^ 0x9e3779b9) >>> 0);
     setTimeout(N.seedEnd, 0);
   };
+  N.sorteio = (k, fn) => {
+    if (!N.active || N.seed == null) return fn();
+    const r0 = Math.random; Math.random = W.mulberry32((N.seed ^ Math.imul(k, 0x6d2b79f5)) >>> 0);
+    try { return fn(); } finally { Math.random = r0; }
+  };
+  // relógio da partida pela hora do servidor: o avião e a zona estão no mesmo ponto em todos os aparelhos
+  const ESPERA = 20;   // segundos de ilha no online (dá tempo dos celulares mais lentos entrarem)
+  N.voo = () => { const m = N.m; return N.active && m && isBR() ? (now() - (m.voo0 || m.startAt + ESPERA * 1000 + 1100)) / 1000 : null; };
+  N.acerta = (dt) => {
+    const m = N.m; if (!N.active || !m || m.stop || matchOver || !isBR()) return;
+    if (waitPh) { waitPh.t = Math.max(waitPh.t, Math.min(waitPh.end, (now() - m.startAt) / 1000)); return; }
+    const T = N.voo(); if (T === null || T < 0) return; const d = T - matchTime;
+    matchTime = Math.abs(d) > 1.5 ? T : matchTime + d * Math.min(1, dt * 3);
+    if (planeRoute) planeRoute.t = Math.min(planeRoute.dur, matchTime);
+  };
   N.seedEnd = () => { if (N._rnd) { Math.random = N._rnd; N._rnd = null; } };
   N.afterSpawn = () => {
     const m = N.m; if (!N.active || !m) return;
@@ -24225,11 +24252,11 @@ background:linear-gradient(110deg,#6a2be0,#9b5cff 50%,#c08bff);box-shadow:0 0 22
     attach(m);
     pushFeed('Partida online: ' + (m.remotes.size + 1) + ' jogadores', '#7dff8a');
   };
-  N.waitDur = () => 15;
+  N.waitDur = () => (isBR() ? ESPERA : 15);
   N.afterWaitStart = () => {
     const m = N.m; if (!N.active || !m || !waitPh) return;
-    const el = Math.min(12, Math.max(0, (now() - m.startAt) / 1000));
-    waitPh.dur = 15; waitPh.end = 15; waitPh.t = el;
+    const D = N.waitDur(), el = Math.min(D - 1, Math.max(0, (now() - m.startAt) / 1000));
+    waitPh.dur = D; waitPh.end = D; waitPh.t = el;
     for (const e of entities) if (e.remote) { e.wJoined = true; e.wJoin = 0; }
     waitPh.joined = entities.length;
   };
@@ -24354,7 +24381,7 @@ background:linear-gradient(110deg,#6a2be0,#9b5cff 50%,#c08bff);box-shadow:0 0 22
     if (buf && buf.length >= 2) {   // previsão: estima a velocidade pelos dois últimos pacotes e projeta para o presente (sem atraso)
       const a = buf[buf.length - 2], b2 = buf[buf.length - 1], span = (b2.t - a.t) / 1000;
       if (span > 0.01 && span < 1) {
-        const ahead = Math.min(PRED_MAX, (performance.now() - b2.t) / 1000 + 0.05);   // +50 ms ≈ tempo de viagem do pacote
+        const ahead = Math.min(PRED_MAX, (performance.now() - b2.t) / 1000 + (window.__srvPing ? clamp(window.__srvPing.v / 1000, 0.03, 0.14) : 0.05));   // +50 ms ≈ tempo de viagem do pacote
         const vx = (b2.x - a.x) / span, vz = (b2.z - a.z) / span, vy = (b2.y - a.y) / span;
         if (Math.hypot(vx, vz) < 60) { tx = b2.x + vx * ahead; tz = b2.z + vz * ahead; ty = b2.y + vy * Math.min(ahead, 0.15); }
         tr = b2.r + angleDiff(a.r, b2.r) / span * Math.min(ahead, 0.15);
