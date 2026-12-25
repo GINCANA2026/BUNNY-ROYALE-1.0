@@ -1,0 +1,18 @@
+{
+  // Servidor online do Bunny Royale (Cloudflare Workers + Durable Objects)
+  "name": "bunny-royale",
+  "main": "servidor.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [
+      { "name": "HUB", "class_name": "Hub" },
+      { "name": "MATCH", "class_name": "Match" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub", "Match"] }],
+  "vars": {
+    // De onde vêm as contas antigas (cada jogador é copiado no primeiro login). Pode apagar depois que todos migrarem.
+    "FIREBASE_URL": "https://bunnyroyale-79282-default-rtdb.firebaseio.com"
+  }
+}
